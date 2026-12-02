@@ -35,7 +35,7 @@ final class WSS_Tags {
 	/**
 	 * Moves the cache generation on.
 	 *
-	 * A generation number inside the cache key is cheaper than scanning Redis
+	 * A generation number inside the cache key is cheaper than scanning the cache server
 	 * for a key prefix, and the old entries fall out on their own TTL.
 	 */
 	public function on_term_change(): void {

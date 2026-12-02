@@ -40,7 +40,7 @@ final class WSS_Config {
 	/** A single cached response above this size is not stored at all. */
 	public const CACHE_MAX_BYTES_DEFAULT = 131072;
 
-	/** Default lifetime of a queue entry in Redis, seconds. */
+	/** Default lifetime of a queue entry in the cache server, seconds. */
 	public const QUEUE_TTL_DEFAULT = 604800;
 
 
@@ -403,7 +403,7 @@ final class WSS_Config {
 	}
 
 	/**
-	 * Queue lifetime in Redis, seconds.
+	 * Queue lifetime in the cache server, seconds.
 	 */
 	public static function queue_ttl(): int {
 		$ttl = defined( 'WSS_QUEUE_TTL' ) ? (int) WSS_QUEUE_TTL : self::QUEUE_TTL_DEFAULT;
@@ -415,7 +415,7 @@ final class WSS_Config {
 	/**
 	 * How many cached search keys this site may keep.
 	 *
-	 * Redis has no idea which keys belong to a search plugin: without a cap
+	 * the cache server has no idea which keys belong to a search plugin: without a cap
 	 * every distinct query stays until its TTL, and a busy site pushes the
 	 * server into the OOM killer. Override with WSS_CACHE_MAX_KEYS or the
 	 * wss_cache_max_keys filter.
@@ -431,7 +431,7 @@ final class WSS_Config {
 	 * A response larger than this is not cached.
 	 *
 	 * One pathological query with a thousand results should not occupy a
-	 * megabyte of Redis for two minutes. Override with WSS_CACHE_MAX_BYTES or
+	 * megabyte of the cache server for two minutes. Override with WSS_CACHE_MAX_BYTES or
 	 * the wss_cache_max_bytes filter.
 	 */
 	public static function cache_max_bytes(): int {

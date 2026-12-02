@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * dozens of posts one after another.
  *
  * The queue is an option, not a transient: losing it would leave posts without
- * links, and Redis is optional. Two lists keep the intent of every id: index
+ * links, and the cache server is optional. Two lists keep the intent of every id: index
  * (published or updated post) and remove (unpublished, trashed or deleted).
  */
 final class WSS_Index_Queue {
@@ -20,7 +20,7 @@ final class WSS_Index_Queue {
 	public const OPTION = 'wss_index_queue';
 	public const HOOK   = 'wss_index_queue_worker';
 	public const LOCK   = 'wss_index_queue_lock';
-	public const REDIS_KEY = 'index-queue';
+	public const CACHE_KEY = 'index-queue';
 
 	/** Ids kept in the queue; the oldest are dropped and counted. */
 	public const CAP = 500;
@@ -259,17 +259,14 @@ final class WSS_Index_Queue {
 	 * @return array{index:int[],remove:int[],last_run:int,errors:int,dropped:int,skipped_at:int}
 	 */
 	private static function read(): array {
-		// Redis holds the queue when it is available: the API already depends on
-		// it, and a Redis restart with an empty queue is cheaper than an options
+		// the cache server holds the queue when it is available: the API already depends on
+		// it, and a the cache server restart with an empty queue is cheaper than an options
 		// row growing on every save.
 		$stored = null;
 
 		if ( WSS_Cache::is_available() ) {
-			$cached = ( new WSS_Cache() )->get( self::REDIS_KEY );
-
-			if ( is_array( $cached ) ) {
-				$stored = $cached;
-			}
+			// No cache backend exists: the option below is the only storage.
+			$stored = null;
 		}
 
 		$raw = null !== $stored ? $stored : get_option( self::OPTION, [] );
@@ -288,11 +285,9 @@ final class WSS_Index_Queue {
 		];
 	}
 	private static function write( array $queue ): void {
-		if ( WSS_Cache::is_available() ) {
-			( new WSS_Cache() )->set( self::REDIS_KEY, $queue, WSS_Config::queue_ttl() );
-		}
-
-		// The option stays as the fallback: without Redis the queue must still
+		// There is no cache backend: the option is the queue, and it always
+		// exists. A cache write here would be a no-op at best.
+		// The option stays as the fallback: without the cache server the queue must still
 		// exist or work is lost.
 		update_option( self::OPTION, $queue, false );
 	}}

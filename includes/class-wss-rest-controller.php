@@ -877,22 +877,22 @@ final class WSS_Rest_Controller {
 	/**
 	 * Runs a search through the cache.
 	 *
-	 * A hit answers without touching the database. The cache is Redis and only
-	 * Redis: without it there is nothing to read from and nothing to wait for,
+	 * A hit answers without touching the database. The cache is the cache server and only
+	 * the cache server: without it there is nothing to read from and nothing to wait for,
 	 * so the request goes straight to the engine.
 	 *
 	 * On a database failure the request is retried once a second for up to
-	 * twenty seconds (wss_cache_wait) — but only while Redis is available,
+	 * twenty seconds (wss_cache_wait) — but only while the cache server is available,
 	 * because the queue of retries lives there too.
 	 *
 	 * @param array<string,mixed> $input Engine input.
 	 * @return array|WP_Error
 	 */
 	private function cached_search( array $input ) {
-		$redis = WSS_Cache::is_available();
+		$cache = WSS_Cache::is_available();
 		$key   = 'search:' . md5( (string) wp_json_encode( $this->sorted( $input ) ) );
 
-		if ( $redis ) {
+		if ( $cache ) {
 			$hit = $this->cache->get( $key );
 
 			if ( is_array( $hit ) ) {
@@ -903,14 +903,14 @@ final class WSS_Rest_Controller {
 		$result = $this->run_search( $input );
 
 		if ( ! is_wp_error( $result ) ) {
-			if ( $redis ) {
+			if ( $cache ) {
 				$this->cache->set( $key, $result, WSS_Config::cache_ttl() );
 			}
 
 			return $result;
 		}
 
-		if ( ! $redis ) {
+		if ( ! $cache ) {
 			return $result;
 		}
 
@@ -1489,7 +1489,7 @@ final class WSS_Rest_Controller {
 			'tags_rate_limit'        => WSS_Config::tags_rate_limit(),
 			'tags_rate_limit_source' => WSS_Config::tags_rate_limit_source(),
 			'api_version'          => 'v1',
-			// redis | none — see WSS_Cache::backend().
+			// cache | none — see WSS_Cache::backend().
 			'cache_backend'        => WSS_Cache::backend(),
 			// Links index health: an empty index with existing posts means
 			// the data was lost and a rebuild is queued.
