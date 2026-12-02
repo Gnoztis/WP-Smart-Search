@@ -1005,7 +1005,7 @@ final class WSS_Index_Backfill {
 	 * The admin shows "проверено N из M" for a refresh; M is this count plus
 	 * the posts already walked in the pass.
 	 */
-	private function count_remaining( int $cursor, string $mode, int $since ): int {
+	private static function count_remaining( int $cursor, string $mode, int $since ): int {
 		global $wpdb;
 
 		$statuses = WSS_Config::ALLOWED_STATUSES;
@@ -1125,7 +1125,7 @@ final class WSS_Index_Backfill {
 		$refresh_pending = 0;
 		if ( $refreshing ) {
 			$since           = (int) ( $state['last_pass_at'] ?? 0 ) ?: (int) ( $state['finished'] ?? 0 );
-			$refresh_pending = $this->count_remaining( $cursor, 'refresh', $since );
+			$refresh_pending = self::count_remaining( $cursor, 'refresh', $since );
 		}
 
 		$percent = $posts_total > 0
