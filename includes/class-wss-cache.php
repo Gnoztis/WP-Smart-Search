@@ -73,6 +73,13 @@ final class WSS_Cache {
 		return self::$backend;
 	}
 
+	/**
+	 * Redis list that indexes the cached search keys of this site.
+	 */
+	private static function index_key(): string {
+		return self::redis_key( '__index' ) . ':keys';
+	}
+
 	public static function is_available(): bool {
 		return 'none' !== self::backend();
 	}
@@ -291,8 +298,44 @@ final class WSS_Cache {
 			return false;
 		}
 
+		$payload = serialize( $value );
+
+		// A single huge response is not worth the memory it occupies.
+		if ( strlen( $payload ) > WSS_Config::cache_max_bytes() ) {
+			return false;
+		}
+
+		$redis_key = self::redis_key( $key );
+		$index     = self::index_key();
+
 		try {
-			return (bool) $client->setEx( self::redis_key( $key ), $ttl, serialize( $value ) );
+			$stored = (bool) $client->setEx( $redis_key, $ttl, $payload );
+
+			if ( ! $stored ) {
+				return false;
+			}
+
+			// Keep a per-site index of the keys we created, so the oldest can be
+			// dropped once the count passes the cap. Redis only expires by TTL,
+			// which on a busy site is thousands of keys at once.
+			$client->lPush( $index, $redis_key );
+			$length = (int) $client->lLen( $index );
+			$max    = WSS_Config::cache_max_keys();
+
+			if ( $length > $max ) {
+				$stale = (array) $client->lRange( $index, $max, $length - 1 );
+				$client->lTrim( $index, 0, $max - 1 );
+
+				foreach ( $stale as $old ) {
+					if ( is_string( $old ) && '' !== $old ) {
+						$client->del( $old );
+					}
+				}
+			}
+
+			$client->expire( $index, max( $ttl * 4, 600 ) );
+
+			return true;
 		} catch ( Throwable $e ) {
 			self::mark_down( $e->getMessage() );
 			return false;
