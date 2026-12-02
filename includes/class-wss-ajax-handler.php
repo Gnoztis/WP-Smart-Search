@@ -36,6 +36,33 @@ final class WSS_Ajax_Handler {
 	public function handle_index_step(): void {
 		nocache_headers();
 
+		// A PHP fatal (memory, a missing class, a type error) prints an HTML error
+		// page, and the screen shows "нет ответа от сервера" with no reason. The
+		// shutdown handler turns that fatal into the JSON the caller expects.
+		register_shutdown_function( static function (): void {
+			$error = error_get_last();
+
+			if ( ! is_array( $error ) || ! in_array( (int) $error['type'], [ E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR ], true ) ) {
+				return;
+			}
+
+			if ( headers_sent() ) {
+				return;
+			}
+
+			wp_send_json_error(
+				[
+					'code'    => 'wss_step_fatal',
+					'message' => sprintf(
+						/* translators: %s: fatal error message. */
+						__( 'Фатал при индексации: %s', 'wp-smart-search' ),
+						(string) $error['message']
+					),
+				],
+				500
+			);
+		} );
+
 		if ( ! wp_doing_ajax() ) {
 			wp_send_json_error( [ 'message' => __( 'Некорректный контекст запроса.', 'wp-smart-search' ) ], 400 );
 		}
@@ -47,7 +74,17 @@ final class WSS_Ajax_Handler {
 
 		if ( ! check_ajax_referer( WSS_Config::NONCE_INDEX_STEP, WSS_Config::NONCE_FIELD, false ) ) {
 			WSS_Config::log_security_event( 'nonce_failed', 'ajax:index_step' );
-			wp_die( -1, '', [ 'response' => 403 ] );
+
+			// A bare "-1" is not JSON: the screen showed "нет ответа от сервера"
+			// and retried a request that could never succeed. An expired nonce
+			// must say so.
+			wp_send_json_error(
+				[
+					'code'    => 'wss_nonce_failed',
+					'message' => __( 'Страница устарела: обновите её и запустите индексацию снова.', 'wp-smart-search' ),
+				],
+				403
+			);
 		}
 
 		if ( ! WSS_Config::user_can_rebuild() ) {
@@ -60,25 +97,41 @@ final class WSS_Ajax_Handler {
 		$mode    = isset( $_POST['mode'] ) ? sanitize_key( wp_unslash( $_POST['mode'] ) ) : 'rebuild';
 		$mode    = 'refresh' === $mode ? 'refresh' : 'rebuild';
 
-		if ( $restart > 0 ) {
-			// "Пересобрать заново": the cursor and the format are dropped.
-			WSS_Index_Backfill::reset();
-		} elseif ( $start > 0 ) {
-			if ( 'refresh' === $mode ) {
-				// "Доиндексировать": an incremental pass that keeps the index
-				// complete. A running job is continued, not restarted.
-				WSS_Index_Backfill::refresh( false );
-			} else {
-				// A finished job is reset, a running one keeps its cursor.
-				WSS_Index_Backfill::start( false );
+		try {
+			if ( $restart > 0 ) {
+				// "Пересобрать заново": the cursor and the format are dropped.
+				WSS_Index_Backfill::reset();
+			} elseif ( $start > 0 ) {
+				if ( 'refresh' === $mode ) {
+					// "Доиндексировать": an incremental pass that keeps the index
+					// complete. A running job is continued, not restarted.
+					WSS_Index_Backfill::refresh( false );
+				} else {
+					// A finished job is reset, a running one keeps its cursor.
+					WSS_Index_Backfill::start( false );
+				}
 			}
+
+			// Refresh the marker: cron keeps its hands off while the tab is open.
+			WSS_Index_Backfill::browser_begin();
+
+			$result = $this->backfill->run_browser_step();
+			$report = WSS_Index_Backfill::report();
+		} catch ( \Throwable $e ) {
+			// A failing step must answer in JSON: an HTML error page makes the
+			// screen retry three times and then give up without a reason.
+			wp_send_json_error(
+				[
+					'code'    => 'wss_step_failed',
+					'message' => sprintf(
+						/* translators: %s: error message. */
+						__( 'Шаг индексации не выполнен: %s', 'wp-smart-search' ),
+						$e->getMessage()
+					),
+				],
+				500
+			);
 		}
-
-		// Refresh the marker: cron keeps its hands off while the tab is open.
-		WSS_Index_Backfill::browser_begin();
-
-		$result = $this->backfill->run_browser_step();
-		$report = WSS_Index_Backfill::report();
 
 		$total     = (int) $report['posts_total'];
 		$processed = (int) $report['posts_processed'];
