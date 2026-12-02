@@ -890,6 +890,35 @@ final class WSS_Search_Engine {
 			}
 		}
 
+
+		// The shared posts index of the frontend plugin is the fast path: one
+		// MATCH AGAINST answers, instead of a LIKE scan over wp_posts for every
+		// word. The scan stays as the fallback for a site without the index.
+		$index_rows = $this->query_posts_index( $words, $filters );
+
+		if ( null !== $index_rows ) {
+			foreach ( $index_rows as $row ) {
+				$id = (int) $row->ID;
+
+				if ( isset( $seen[ $id ] ) ) {
+					continue;
+				}
+
+				$seen[ $id ] = true;
+
+				$item = $this->format_row( $row, $words, false );
+
+				// Keep the relevance MySQL computed: the caller sorts by score, and
+				// without this every row would carry the same constant and the order
+				// would fall back to dates.
+				$item['score'] = isset( $row->score ) ? (float) $row->score : 0.0;
+
+				$items[] = $item;
+			}
+
+			return [ 'items' => $items, 'truncated' => false ];
+		}
+
 		$where     = $this->fuzzy_conditions( $words, $filters );
 		$cap       = max( 1, (int) WSS_Config::MAX_MATCHED_POSTS );
 		$chunk     = max( 1, (int) WSS_Config::MATCH_CHUNK_SIZE );
@@ -939,6 +968,94 @@ final class WSS_Search_Engine {
 	 *
 	 * @return array{sql:string,params:array<int,mixed>}
 	 */
+	/**
+	 * Name of the shared posts index table, or an empty string.
+	 *
+	 * The index belongs to the frontend plugin; this plugin only reads it.
+	 * Two copies of the same post text is exactly what the owner asked to
+	 * remove, so nothing here creates a table.
+	 */
+	private function posts_index_table(): string {
+		global $wpdb;
+
+		$table = (string) $wpdb->prefix . 'wssf_index';
+
+		if ( ! preg_match( '/^[a-zA-Z0-9_]+$/', $table ) ) {
+			return '';
+		}
+
+		static $exists = null;
+
+		if ( null === $exists ) {
+			try {
+				$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table;
+			} catch ( \Throwable $e ) {
+				$exists = false;
+			}
+		}
+
+		return $exists ? $table : '';
+	}
+
+	/**
+	 * Rows from the shared FULLTEXT index, or null when it cannot answer.
+	 *
+	 * Null means "use the LIKE path": the table is missing, the query has no
+	 * words, or the database refused the statement. An empty array is a real
+	 * answer — the index simply has no match.
+	 *
+	 * @param string[]            $words   Search words.
+	 * @param array<string,mixed> $filters Parsed filters.
+	 * @return array<int,object>|null
+	 */
+	private function query_posts_index( array $words, array $filters ): ?array {
+		global $wpdb;
+
+		$table = $this->posts_index_table();
+
+		if ( '' === $table || array() === $words ) {
+			return null;
+		}
+
+		$boolean = array();
+
+		foreach ( $words as $word ) {
+			$word = trim( (string) $word );
+
+			if ( '' === $word ) {
+				continue;
+			}
+
+			// Every word must be present, and a prefix match keeps the last
+			// word useful while the visitor is still typing.
+			$boolean[] = '+' . $word . '*';
+		}
+
+		if ( array() === $boolean ) {
+			return null;
+		}
+
+		$terms = implode( ' ', $boolean );
+		$base  = $this->fuzzy_conditions( array(), $filters );
+		$cap   = max( 1, (int) WSS_Config::MAX_MATCHED_POSTS );
+		$match = 'MATCH (i.title_stem, i.content_stem, i.excerpt_stem, i.tags_stem)';
+
+		$sql = "SELECT p.*, {$match} AGAINST (%s IN BOOLEAN MODE) AS score"
+			. " FROM `{$table}` i INNER JOIN {$wpdb->posts} p ON p.ID = i.post_id"
+			. " WHERE {$match} AGAINST (%s IN BOOLEAN MODE) AND ( {$base['sql']} )"
+			. ' ORDER BY score DESC, p.post_date DESC LIMIT %d';
+
+		$params = array_merge( array( $terms, $terms ), $base['params'], array( $cap ) );
+
+		try {
+			$rows = $wpdb->get_results( $wpdb->prepare( $sql, $params ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- every value is a placeholder, the table name is validated.
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+
+		return is_array( $rows ) ? $rows : null;
+	}
+
 	private function fuzzy_conditions( array $words, array $filters ): array {
 		global $wpdb;
 
