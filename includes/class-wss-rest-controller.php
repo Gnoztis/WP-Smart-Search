@@ -716,6 +716,8 @@ final class WSS_Rest_Controller {
 	 * ============================================================ */
 
 	public function handle_search( WP_REST_Request $request ) {
+		$GLOBALS['wss_request_started'] = microtime( true );
+
 		$rl = $this->rate_limiter->check();
 		$this->rate_limiter->send_headers( $rl );
 		if ( empty( $rl['allowed'] ) ) {
@@ -902,6 +904,25 @@ final class WSS_Rest_Controller {
 			);
 		}
 
+		// A search with no filter and the widest scope is the shape that took
+		// 60–78 seconds on the live site: it walks everything and sorts it. Such
+		// a request now needs a deliberate opt-in, and is refused with a code the
+		// caller can act on instead of waiting for a timeout.
+		$has_filter = ! empty( $input['cat'] ) || ! empty( $input['tags'] )
+			|| ! empty( $input['post_type'] ) || ! empty( $input['author'] )
+			|| ! empty( $input['date_from'] ) || ! empty( $input['date_to'] )
+			|| ! empty( $input['exclude'] ) || ! empty( $input['statuses'] );
+
+		if ( 'all' === $scope && ! $has_filter && 1 !== $this->int_param( $request, 'allow_wide', 0 ) ) {
+			return new WP_Error(
+				'wss_wide_query_refused',
+				__( 'Запрос без фильтров по всей базе отклонён: добавьте фильтр или передайте allow_wide=1.', 'wp-smart-search' ),
+				[ 'status' => 400 ]
+			);
+		}
+
+		$started_at = microtime( true );
+
 		$result = $this->cached_search( $input );
 
 		if ( is_wp_error( $result ) ) {
@@ -911,6 +932,21 @@ final class WSS_Rest_Controller {
 		// A stable cursor: the last post ID of this page, so a caller can
 		// continue after it instead of by offset, which shifts on inserts.
 		$items  = isset( $result['items'] ) && is_array( $result['items'] ) ? $result['items'] : [];
+		$elapsed = microtime( true ) - $started_at;
+
+		// Observability: a slow search is logged with its shape, so the next
+		// audit starts from a measurement instead of a guess.
+		if ( $elapsed > 5.0 && function_exists( 'error_log' ) ) {
+			error_log( sprintf(
+				'[WSS] slow search %.1fs scope=%s q_len=%d cat=%d filters=%s',
+				$elapsed,
+				(string) $scope,
+				mb_strlen( $q_str ),
+				isset( $input['cat'] ) ? (int) $input['cat'] : 0,
+				$has_filter ? 'yes' : 'no'
+			) );
+		}
+
 		$cursor = 0;
 
 		if ( array() !== $items ) {
@@ -952,6 +988,7 @@ final class WSS_Rest_Controller {
 			'state'          => $state,
 			'cache'          => 'none',
 			'generated_at'   => gmdate( 'c' ),
+			'server_time_ms' => isset( $GLOBALS['wss_request_started'] ) ? (int) round( ( microtime( true ) - (float) $GLOBALS['wss_request_started'] ) * 1000 ) : null,
 		];
 
 		return $payload;
