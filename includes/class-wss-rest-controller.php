@@ -54,6 +54,24 @@ final class WSS_Rest_Controller {
 		// GET and POST: clients that send every call as POST (GET responses
 		// may be cached by a reverse proxy in front of the site) must not get
 		// a 404 from WordPress, which is what a method mismatch returns.
+		// Backwards compatibility: clients written against /auth/current asked the
+		// service who they are before a search. The route was never part of this
+		// plugin's contract, but it answers exactly like /me, so the old path is
+		// registered again instead of returning rest_no_route.
+		register_rest_route( WSS_Config::REST_NAMESPACE, '/auth/current', [
+			'methods'             => WSS_Config::REST_METHODS,
+			'callback'            => [ $this, 'handle_me' ],
+			'permission_callback' => [ $this, 'permission_check' ],
+		] );
+
+		// The same answer without the namespace prefix, for the clients that
+		// call /wp-json/auth/current literally.
+		register_rest_route( 'auth', '/current', [
+			'methods'             => WSS_Config::REST_METHODS,
+			'callback'            => [ $this, 'handle_me' ],
+			'permission_callback' => [ $this, 'permission_check' ],
+		] );
+
 		register_rest_route( WSS_Config::REST_NAMESPACE, '/me', [
 			'methods'             => WSS_Config::REST_METHODS,
 			'callback'            => [ $this, 'handle_me' ],
