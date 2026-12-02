@@ -653,6 +653,8 @@
 		var $indexText    = $('#wss-index-progress-text');
 		var $indexCounts  = $('#wss-index-counts');
 		var indexActive   = false;
+		var indexMode     = 'refresh';
+		var indexInterrupted = null;
 		var indexTimer    = null;
 		var indexRetries  = 0;
 
@@ -777,6 +779,10 @@
 			if (!indexActive) {
 				return;
 			}
+			// Remembered, not forgotten: a hidden tab released the browser
+			// marker so cron could continue, and the screen said "stopped"
+			// with the cursor still in the middle of the site.
+			indexInterrupted = indexMode;
 			indexReset();
 			indexRelease('beacon');
 		}
@@ -786,6 +792,14 @@
 			document.addEventListener('visibilitychange', function () {
 				if (document.visibilityState === 'hidden') {
 					indexReleaseOnHide();
+					return;
+				}
+
+				// Back in the tab: continue, unless the visitor stopped it.
+				if (indexInterrupted && !indexActive) {
+					var resume = indexInterrupted;
+					indexInterrupted = null;
+					indexRun(resume);
 				}
 			});
 		}
@@ -821,6 +835,7 @@
 				indexPaint(data);
 
 				if (data.done) {
+					indexInterrupted = null;
 					indexReset();
 					// The run is over: no reason to keep cron blocked for the
 					// rest of the marker TTL.
@@ -862,6 +877,7 @@
 				return;
 			}
 			indexActive  = true;
+			indexMode    = mode;
 			indexRetries = 0;
 			$indexStart.prop('disabled', true);
 			$indexRestart.prop('disabled', true);
@@ -891,6 +907,7 @@
 			if (!indexActive) {
 				return;
 			}
+			indexInterrupted = null;
 			indexReset();
 			$indexText.text(WSS.i18n.indexStopped);
 			indexRelease();
