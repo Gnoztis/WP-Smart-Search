@@ -878,7 +878,6 @@ final class WSS_Admin_Page {
 				'max_matched_posts'    => WSS_Config::MAX_MATCHED_POSTS,
 				'batch_limit'          => WSS_Config::BATCH_MAX,
 				'plugin_version'       => WSS_VERSION,
-				'cache_backend'        => 'redis',
 				'index'                => [
 					'table'     => true,
 					'done'      => true,
@@ -1453,7 +1452,6 @@ final class WSS_Admin_Page {
 			[ 'max_matched_posts', 'integer', __( 'После какого числа совпадений список обрезается (posts.truncated).', 'wp-smart-search' ) ],
 			[ 'batch_limit', 'integer', __( 'Сколько запросов принимает /links/batch за вызов.', 'wp-smart-search' ) ],
 			[ 'link_fields, required_link_fields', 'array', __( 'Допустимые поля links.items и те, что возвращаются всегда.', 'wp-smart-search' ) ],
-			[ 'cache_backend', 'string', __( 'redis или none — активный бэкенд кэша.', 'wp-smart-search' ) ],
 			[ 'index', 'object', __( 'Состояние индекса ссылок: table, done, cursor, processed, errors (счётчики links/posts — только администратору).', 'wp-smart-search' ) ],
 			[ 'update', 'object', __( 'Диагностика обновления: plugin_basename, transient_entry, transient_key, new_version, package, last_error (code, reason, at), next_retry_in, token_configured.', 'wp-smart-search' ) ],
 			[ 'match_modes, scopes', 'array', __( 'Допустимые значения параметров match и scope.', 'wp-smart-search' ) ],
