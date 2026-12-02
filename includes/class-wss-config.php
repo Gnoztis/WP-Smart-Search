@@ -38,7 +38,7 @@ final class WSS_Config {
 	public const CACHE_MAX_KEYS_DEFAULT = 500;
 
 	/** A single cached response above this size is not stored at all. */
-	public const CACHE_MAX_BYTES_DEFAULT = 262144;
+	public const CACHE_MAX_BYTES_DEFAULT = 131072;
 
 	/** Default lifetime of a queue entry in Redis, seconds. */
 	public const QUEUE_TTL_DEFAULT = 604800;
