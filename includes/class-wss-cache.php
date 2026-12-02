@@ -60,24 +60,10 @@ final class WSS_Cache {
 	 * Active backend: redis or none.
 	 */
 	public static function backend(): string {
-		if ( self::$backend !== null ) {
-			return self::$backend;
-		}
-
-		if ( self::redis_client() instanceof Redis ) {
-			self::$backend = 'redis';
-			return self::$backend;
-		}
-
-		self::$backend = 'none';
-		return self::$backend;
-	}
-
-	/**
-	 * Redis list that indexes the cached search keys of this site.
-	 */
-	private static function index_key(): string {
-		return self::redis_key( '__index' ) . ':keys';
+		// Redis is disabled on purpose: the owner's server killed it with the OOM
+		// killer, and a search cache is not worth a dead redis.service. Nothing
+		// below ever opens a connection, so the extension is never touched.
+		return 'none';
 	}
 
 	public static function is_available(): bool {
