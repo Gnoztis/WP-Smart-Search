@@ -72,6 +72,25 @@ final class WSS_Rest_Controller {
 			'permission_callback' => [ $this, 'permission_check' ],
 		] );
 
+		// Health: the caller must be able to tell an empty result from a broken
+		// service and from a stale index without guessing.
+		register_rest_route( WSS_Config::REST_NAMESPACE, '/health', [
+			'methods'             => WSS_Config::REST_METHODS,
+			'callback'            => [ $this, 'handle_health' ],
+			'permission_callback' => [ $this, 'permission_check' ],
+		] );
+
+		// Batch: one request for many posts instead of one request per post.
+		register_rest_route( WSS_Config::REST_NAMESPACE, '/batch', [
+			'methods'             => WSS_Config::REST_METHODS,
+			'callback'            => [ $this, 'handle_batch' ],
+			'permission_callback' => [ $this, 'permission_check' ],
+			'args'                => [
+				'ids'    => [ 'type' => 'array', 'required' => true ],
+				'fields' => [ 'type' => 'array', 'required' => false ],
+			],
+		] );
+
 		register_rest_route( WSS_Config::REST_NAMESPACE, '/me', [
 			'methods'             => WSS_Config::REST_METHODS,
 			'callback'            => [ $this, 'handle_me' ],
@@ -865,13 +884,196 @@ final class WSS_Rest_Controller {
 			$input['per_page'] = WSS_Config::POSTS_PER_PAGE_MAX;
 		}
 
+		// An empty query never searches: a partial match on nothing is a list of
+		// unrelated posts, and the caller reads it as "found".
+		if ( '' === $q_str && ! $scheduled_only ) {
+			return new WP_REST_Response(
+				$this->with_envelope(
+					[
+						'items'    => [],
+						'total'    => 0,
+						'empty'    => true,
+						'cursor'   => 0,
+						'degraded' => false,
+					],
+					'empty'
+				),
+				200
+			);
+		}
+
 		$result = $this->cached_search( $input );
 
 		if ( is_wp_error( $result ) ) {
 			return $this->as_rest_error( $result );
 		}
 
-		return new WP_REST_Response( $result, 200 );
+		// A stable cursor: the last post ID of this page, so a caller can
+		// continue after it instead of by offset, which shifts on inserts.
+		$items  = isset( $result['items'] ) && is_array( $result['items'] ) ? $result['items'] : [];
+		$cursor = 0;
+
+		if ( array() !== $items ) {
+			$last   = end( $items );
+			$cursor = (int) ( $last['post_id'] ?? 0 );
+		}
+
+		return new WP_REST_Response(
+			$this->with_envelope(
+				array_merge(
+					$result,
+					[
+						'cursor'   => $cursor,
+						'empty'    => array() === $items,
+						'degraded' => false,
+					]
+				),
+				array() === $items ? 'empty' : 'ok'
+			),
+			200
+		);
+	}
+
+	/**
+	 * Wraps a payload with the contract metadata every response carries.
+	 *
+	 * A caller must be able to tell which plugin version answered and whether
+	 * the answer is complete, empty or degraded — without reading the docs or
+	 * guessing from a missing field.
+	 *
+	 * @param array<string,mixed> $payload Response body.
+	 * @param string              $state   ok | empty | degraded.
+	 * @return array<string,mixed>
+	 */
+	private function with_envelope( array $payload, string $state ): array {
+		$payload['meta'] = [
+			'plugin_version' => defined( 'WSS_VERSION' ) ? (string) WSS_VERSION : '',
+			'api_version'    => WSS_Config::API_VERSION,
+			'state'          => $state,
+			'cache'          => 'none',
+			'generated_at'   => gmdate( 'c' ),
+		];
+
+		return $payload;
+	}
+
+	/**
+	 * Health: version, index freshness and volume.
+	 *
+	 * The three questions a caller asks before trusting results: which build
+	 * answers, is the index complete, and how old is it.
+	 */
+	public function handle_health(): WP_REST_Response {
+		global $wpdb;
+
+		$table = (string) $wpdb->prefix . 'wssf_index';
+		$valid = preg_match( '/^[a-zA-Z0-9_]+$/', $table ) === 1;
+
+		$exists = false;
+		$indexed = 0;
+
+		if ( $valid ) {
+			try {
+				$exists  = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table;
+				$indexed = $exists ? (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}`" ) : 0; // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- validated table name.
+			} catch ( \Throwable $e ) {
+				$exists  = false;
+				$indexed = 0;
+			}
+		}
+
+		$posts = 0;
+		if ( function_exists( 'wp_count_posts' ) ) {
+			$counts = wp_count_posts( 'post' );
+			$posts  = isset( $counts->publish ) ? (int) $counts->publish : 0;
+		}
+
+		$coverage = $posts > 0 ? min( 1.0, $indexed / $posts ) : 0.0;
+		$updated  = (int) get_option( 'wssf_index_updated_at', 0 );
+		$fresh    = $updated > 0 ? max( 0, (int) round( ( time() - $updated ) / 3600 ) ) : -1;
+
+		$state = 'ok';
+		if ( ! $exists || $indexed <= 0 ) {
+			$state = 'degraded';
+		} elseif ( $coverage < 0.95 ) {
+			$state = 'degraded';
+		}
+
+		return new WP_REST_Response(
+			$this->with_envelope(
+				[
+					'index'    => [
+						'exists'   => $exists,
+						'indexed'  => $indexed,
+						'posts'    => $posts,
+						'coverage' => round( $coverage, 3 ),
+						'fresh_hours' => $fresh,
+					],
+					'search'   => [ 'path' => 'index', 'min_coverage' => 0.95 ],
+					'degraded' => 'degraded' === $state,
+				],
+				$state
+			),
+			200
+		);
+	}
+
+	/**
+	 * Batch: several posts in one request.
+	 *
+	 * Twenty to sixty single calls were the reason an audit was slow and noisy;
+	 * one request with at most fifty ids answers the same thing with one round
+	 * trip and reports a status per id, so a missing post is visible instead of
+	 * silently absent.
+	 */
+	public function handle_batch( WP_REST_Request $request ) {
+		$ids = $request->get_param( 'ids' );
+
+		if ( ! is_array( $ids ) ) {
+			return new WP_Error( 'wss_invalid_ids', __( 'Список ids обязателен.', 'wp-smart-search' ), [ 'status' => 400 ] );
+		}
+
+		$ids = array_values( array_unique( array_filter( array_map( 'absint', $ids ) ) ) );
+
+		if ( array() === $ids ) {
+			return new WP_Error( 'wss_invalid_ids', __( 'Список ids пуст.', 'wp-smart-search' ), [ 'status' => 400 ] );
+		}
+
+		if ( count( $ids ) > 50 ) {
+			return new WP_Error( 'wss_batch_too_large', __( 'Не больше 50 id за запрос.', 'wp-smart-search' ), [ 'status' => 413 ] );
+		}
+
+		$items = [];
+
+		foreach ( $ids as $id ) {
+			$post = get_post( $id );
+
+			if ( ! $post instanceof WP_Post ) {
+				$items[] = [ 'post_id' => $id, 'status' => 'missing' ];
+				continue;
+			}
+
+			if ( ! $this->permission_check( $request ) ) {
+				$items[] = [ 'post_id' => $id, 'status' => 'forbidden' ];
+				continue;
+			}
+
+			$items[] = [
+				'post_id'  => $id,
+				'status'   => 'ok',
+				'title'    => get_the_title( $post ),
+				'url'      => (string) get_permalink( $post ),
+				'date'     => (string) $post->post_date_gmt,
+				'excerpt'  => wp_trim_words( wp_strip_all_tags( (string) $post->post_excerpt ?: $post->post_content ), 30 ),
+				'tags'     => array_values( wp_get_post_tags( $id, [ 'fields' => 'names' ] ) ),
+				'type'     => (string) $post->post_type,
+			];
+		}
+
+		return new WP_REST_Response(
+			$this->with_envelope( [ 'items' => $items, 'count' => count( $items ) ], 'ok' ),
+			200
+		);
 	}
 
 	/**
@@ -1123,7 +1325,21 @@ final class WSS_Rest_Controller {
 			$code = 'wss_' . $code;
 		}
 
-		return new WP_Error( $code, $error->get_error_message(), [ 'status' => $status ] );
+		$extra = [ 'status' => $status ];
+
+		// A caller must know whether to retry and when. A 429 or 503 without
+		// Retry-After is indistinguishable from a broken service.
+		if ( in_array( $status, [ 429, 503 ], true ) ) {
+			$retry = isset( $data['retry_after'] ) ? (int) $data['retry_after'] : 0;
+
+			if ( $retry <= 0 ) {
+				$retry = 429 === $status ? 60 : 30;
+			}
+
+			$extra['headers'] = [ 'Retry-After' => (string) $retry ];
+		}
+
+		return new WP_Error( $code, $error->get_error_message(), $extra );
 	}
 
 	/**

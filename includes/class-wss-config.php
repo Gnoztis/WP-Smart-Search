@@ -9,6 +9,9 @@ final class WSS_Config {
 	public const NONCE_FIELD    = 'nonce';
 	public const AJAX_ACTION    = 'wss_search';
 	public const REST_NAMESPACE = 'wss/v1';
+
+	/** Contract version of every response. */
+	public const API_VERSION = '1';
 	public const PAGE_SLUG      = 'wss-smart-search';
 
 	/** One step of a browser-driven links index rebuild. */
