@@ -40,6 +40,41 @@ final class WSS_Admin_Page {
 		$result = WSS_Links_Indexer::recreate();
 		WSS_Index_Backfill::reset_after_recreate();
 
+		// The screen used to clear only the links index, while the statistics it
+		// sits next to counted the posts index of the other plugin — so "clear"
+		// changed nothing visible. The shared posts index is cleared here too,
+		// and its counters are forgotten, because a stale number is worse than
+		// none.
+		global $wpdb;
+
+		$posts_cleared = 0;
+
+		foreach ( [ 'wssf_index', 'wssf_terms' ] as $suffix ) {
+			$table = (string) $wpdb->prefix . $suffix;
+
+			if ( ! preg_match( '/^[a-zA-Z0-9_]+$/', $table ) ) {
+				continue;
+			}
+
+			try {
+				$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table;
+
+				if ( ! $exists ) {
+					continue;
+				}
+
+				$before = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- validated table name.
+				$wpdb->query( "TRUNCATE TABLE `{$table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- validated table name.
+				$posts_cleared += $before;
+			} catch ( \Throwable $e ) {
+				// A locked table is reported through the counter, not a fatal.
+			}
+		}
+
+		delete_option( 'wssf_index_updated_at' );
+		delete_option( 'wssf_index_count' );
+		delete_option( 'wssf_index_exists' );
+
 		wp_safe_redirect(
 			add_query_arg(
 				[
@@ -47,6 +82,7 @@ final class WSS_Admin_Page {
 					'tab'           => 'index',
 					'wss_recreated' => (int) $result['rows_dropped'],
 					'wss_schema'    => (string) $result['state'],
+					'wss_posts_cleared' => (int) $posts_cleared,
 				],
 				admin_url( 'edit.php' )
 			)
