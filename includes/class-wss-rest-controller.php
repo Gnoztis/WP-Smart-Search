@@ -913,7 +913,7 @@ final class WSS_Rest_Controller {
 			|| ! empty( $input['date_from'] ) || ! empty( $input['date_to'] )
 			|| ! empty( $input['exclude'] ) || ! empty( $input['statuses'] );
 
-		if ( 'all' === $scope && ! $has_filter && 1 !== $this->int_param( $request, 'allow_wide', 0 ) ) {
+		if ( 'all' === $scope && ! $has_filter && 1 !== (int) $this->param( $request, 'allow_wide', 0 ) ) {
 			return new WP_Error(
 				'wss_wide_query_refused',
 				__( 'Запрос без фильтров по всей базе отклонён: добавьте фильтр или передайте allow_wide=1.', 'wp-smart-search' ),
