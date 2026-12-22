@@ -916,6 +916,20 @@ final class WSS_Search_Engine {
 				$items[] = $item;
 			}
 
+			// The shared index contains published posts only. Anything filtered as
+			// future, draft, pending or private is searched beside it with LIKE for
+			// the users who may read it - the index is never extended with them.
+			foreach ( $this->search_non_publish( $words, $patterns, $filters ) as $item ) {
+				$id = (int) ( $item['post_id'] ?? 0 );
+
+				if ( $id <= 0 || isset( $seen[ $id ] ) ) {
+					continue;
+				}
+
+				$seen[ $id ] = true;
+				$items[]     = $item;
+			}
+
 			return [ 'items' => $items, 'truncated' => false ];
 		}
 
@@ -1054,6 +1068,76 @@ final class WSS_Search_Engine {
 		}
 
 		return is_array( $rows ) ? $rows : null;
+	}
+
+	/**
+	 * Published-index supplement: posts in statuses the index never carries.
+	 *
+	 * Runs only when the requested statuses include something besides publish and
+	 * the status scope allows the current user to see it. Plain LIKE over
+	 * posts, bounded by the same cap and the same all-words check as the
+	 * fallback path.
+	 *
+	 * @param string[]            $words    Search words.
+	 * @param string[]            $patterns Word patterns.
+	 * @param array<string,mixed> $filters  Parsed filters.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private function search_non_publish( array $words, array $patterns, array $filters ): array {
+		$statuses = isset( $filters['statuses'] ) ? (array) $filters['statuses'] : [];
+		$others   = array_values( array_filter( array_map( 'strval', $statuses ), static function ( $status ) {
+			return '' !== $status && 'publish' !== $status;
+		} ) );
+
+		if ( [] === $others || [] === $words ) {
+			return [];
+		}
+
+		$sub = $filters;
+		$sub['statuses'] = $others;
+
+		try {
+			$where = $this->fuzzy_conditions( $words, $sub );
+		} catch ( \Throwable $e ) {
+			return [];
+		}
+
+		$cap      = max( 1, (int) WSS_Config::MAX_MATCHED_POSTS );
+		$chunk    = max( 1, (int) WSS_Config::MATCH_CHUNK_SIZE );
+		$offset   = 0;
+		$items    = [];
+		$seen     = [];
+
+		while ( count( $items ) < $cap ) {
+			try {
+				$rows = $this->query_fuzzy_rows( $where, $sub, $chunk, $offset );
+			} catch ( \Throwable $e ) {
+				break;
+			}
+
+			$offset += $chunk;
+
+			foreach ( $rows as $row ) {
+				$id = (int) $row->ID;
+
+				if ( isset( $seen[ $id ] ) || ! $this->matches_all_words( $this->row_haystack( $row ), $patterns ) ) {
+					continue;
+				}
+
+				$seen[ $id ] = true;
+				$items[]     = $this->format_row( $row, $words, false );
+
+				if ( count( $items ) >= $cap ) {
+					break 2;
+				}
+			}
+
+			if ( count( $rows ) < $chunk ) {
+				break;
+			}
+		}
+
+		return array_values( $items );
 	}
 
 	private function fuzzy_conditions( array $words, array $filters ): array {
