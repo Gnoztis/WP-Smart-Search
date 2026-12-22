@@ -920,7 +920,9 @@ final class WSS_Search_Engine {
 			// future, draft, pending or private is searched beside it with LIKE for
 			// the users who may read it - the index is never extended with them.
 			foreach ( $this->search_non_publish( $words, $patterns, $filters ) as $item ) {
-				$id = (int) ( $item['post_id'] ?? 0 );
+				// format_row() names the key 'id'; reading post_id here skipped
+				// every supplemented item and left the step a no-op.
+				$id = (int) ( $item['id'] ?? 0 );
 
 				if ( $id <= 0 || isset( $seen[ $id ] ) ) {
 					continue;
@@ -1029,6 +1031,16 @@ final class WSS_Search_Engine {
 
 		if ( '' === $table || array() === $words ) {
 			return null;
+		}
+
+		// BOOLEAN MODE tokenises on punctuation: "+101.33.238.141*" becomes
+		// +101 33 238 141* - only 101 is required, so an IP search matched every
+		// post with 101 in it. A term that is not letters/digits/underscore is
+		// matched literally by the LIKE path instead.
+		foreach ( $words as $word ) {
+			if ( ! preg_match( '/^[\p{L}\p{N}_]+$/u', (string) $word ) ) {
+				return null;
+			}
 		}
 
 		$boolean = array();

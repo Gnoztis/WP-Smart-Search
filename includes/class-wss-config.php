@@ -125,7 +125,7 @@ final class WSS_Config {
 	public const TAGS_CACHE_TTL   = 86400;
 	public const TAGS_CACHE_VER   = 'v3'; // v3: morphology (word stems)
 	public const POSTS_CACHE_TTL  = 86400;
-	public const POSTS_CACHE_VER  = 'v15'; // v15: slug, date_gmt and id-only projection for scheduled posts.
+	public const POSTS_CACHE_VER  = 'v16'; // v16: 2.17.1 — non-published supplement and literal punctuation terms; old lists are dropped.
 	public const CACHE_GEN_OPTION = 'wss_cache_gen';
 
 	/* ---------- GET /wss/v1/tags (the pipeline's term check) ---------- */
